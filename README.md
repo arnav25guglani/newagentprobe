@@ -267,3 +267,28 @@ The dashboard includes a human-in-the-loop evaluation workflow for comparing age
 5. Export your labels as `agentprobe_human_evaluations.jsonl`.
 
 **Important:** MockLLM is a deterministic simulator for testing the evaluation pipeline. Mock benchmark outputs are not evidence of real-world model quality. Use a real model endpoint for model-performance claims, and report the model, task set, sample size, and evaluation conditions.
+
+
+## Matched run comparison API
+
+The `GET /compare?run_a=<id>&run_b=<id>` endpoint compares completed runs using
+matched episode identities: `(task_id, variant, seed)`. It does not assume that
+database row order is consistent between runs.
+
+The response includes the number of matched episodes, unmatched episode counts
+for each run, paired success rates, wins/losses/ties, and a paired-bootstrap
+difference with a 95% confidence interval. Episodes without a counterpart are
+excluded from the paired estimate and reported separately. Duplicate identities
+and comparisons involving unfinished runs are rejected rather than silently
+producing misleading statistics.
+
+Example:
+
+```text
+GET /compare?run_a=12&run_b=13
+```
+
+The reported difference is `run_b - run_a`; a positive value means run B had
+the higher success rate on the matched episodes. Statistical significance is
+based on whether the bootstrap confidence interval excludes zero. This is an
+uncertainty estimate, not proof that one agent is universally better.

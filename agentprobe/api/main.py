@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from agentprobe.db import Episode, Failure, Run, SafetyEvent, Step, PreferenceAnnotation, session_scope
+from agentprobe.eval.comparison import compare_episode_outcomes
 from agentprobe.eval.preference_export import export_preference_pairs
 from agentprobe.eval.runner import EvaluationRunner
 from agentprobe.scientist import ScientistLite
@@ -123,13 +124,36 @@ def episode_trace(episode_id: int) -> dict[str, Any]:
 
 @app.get("/compare")
 def compare(run_a: int, run_b: int) -> dict[str, Any]:
-    from agentprobe.eval.metrics import paired_bootstrap
+    if run_a == run_b:
+        raise HTTPException(400, "Choose two different runs.")
     with session_scope() as session:
-        a = session.query(Episode).filter(Episode.run_id == run_a).order_by(Episode.id).all()
-        b = session.query(Episode).filter(Episode.run_id == run_b).order_by(Episode.id).all()
-        values_a = [1 if e.success else 0 for e in a]
-        values_b = [1 if e.success else 0 for e in b]
-        return paired_bootstrap(values_a, values_b)
+        first = session.get(Run, run_a)
+        second = session.get(Run, run_b)
+        if first is None or second is None:
+            raise HTTPException(404, "Run not found")
+        if first.status != "completed" or second.status != "completed":
+            raise HTTPException(409, "Both runs must be completed before they can be compared.")
+
+        episodes_a = session.query(Episode).filter(Episode.run_id == run_a).all()
+        episodes_b = session.query(Episode).filter(Episode.run_id == run_b).all()
+        payload_a = [
+            {"task_id": e.task_id, "variant": e.variant, "seed": e.seed, "success": e.success}
+            for e in episodes_a
+        ]
+        payload_b = [
+            {"task_id": e.task_id, "variant": e.variant, "seed": e.seed, "success": e.success}
+            for e in episodes_b
+        ]
+        try:
+            result = compare_episode_outcomes(payload_a, payload_b)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        return {
+            "run_a": {"id": first.id, "model": first.model, "variant": first.variant},
+            "run_b": {"id": second.id, "model": second.model, "variant": second.variant},
+            **result,
+        }
 
 
 @app.get("/failures/summary")
@@ -272,13 +296,3 @@ def save_annotation(request: AnnotationRequest) -> dict[str, Any]:
         return {"id": row.id, "message": "Human evaluation saved."}
 
 
-@app.get("/annotations")
-def list_annotations() -> list[dict[str, Any]]:
-    with session_scope() as session:
-        rows = session.query(PreferenceAnnotation).order_by(PreferenceAnnotation.id.desc()).all()
-        return [{
-            "id": row.id, "episode_a_id": row.episode_a_id, "episode_b_id": row.episode_b_id,
-            "winner": row.winner, "scores": json.loads(row.scores_json or "{}"),
-            "rationale": row.rationale, "tags": json.loads(row.tags_json or "[]"),
-            "created_at": row.created_at.isoformat(),
-        } for row in rows]
