@@ -6,10 +6,29 @@ from typing import Iterable
 import numpy as np
 
 
-def bootstrap_ci(values: Iterable[float], confidence: float = 0.95, iterations: int = 2000, seed: int = 7) -> tuple[float, float]:
+def _validate_iterations(iterations: int) -> None:
+    if isinstance(iterations, bool) or not isinstance(iterations, int) or iterations < 1:
+        raise ValueError("iterations must be a positive integer")
+
+
+def _validate_confidence(confidence: float) -> None:
+    if not 0 < confidence < 1:
+        raise ValueError("confidence must be between 0 and 1")
+
+
+def bootstrap_ci(
+    values: Iterable[float],
+    confidence: float = 0.95,
+    iterations: int = 2000,
+    seed: int = 7,
+) -> tuple[float, float]:
+    _validate_confidence(confidence)
+    _validate_iterations(iterations)
+
     data = np.asarray(list(values), dtype=float)
     if data.size == 0:
         return 0.0, 0.0
+
     rng = np.random.default_rng(seed)
     samples = rng.choice(data, size=(iterations, data.size), replace=True).mean(axis=1)
     alpha = (1 - confidence) / 2
@@ -46,16 +65,28 @@ def metric_summary(episodes: list[dict]) -> dict:
     }
 
 
-def paired_bootstrap(values_a: Iterable[float], values_b: Iterable[float], iterations: int = 5000, seed: int = 11) -> dict:
+def paired_bootstrap(
+    values_a: Iterable[float],
+    values_b: Iterable[float],
+    iterations: int = 5000,
+    seed: int = 11,
+) -> dict:
+    _validate_iterations(iterations)
+
     a = np.asarray(list(values_a), dtype=float)
     b = np.asarray(list(values_b), dtype=float)
-    n = min(a.size, b.size)
-    if n == 0:
+    if a.size != b.size:
+        raise ValueError(
+            "paired bootstrap requires inputs of equal length; "
+            f"received {a.size} and {b.size}"
+        )
+    if a.size == 0:
         return {"difference": 0.0, "ci95": (0.0, 0.0), "significant": False}
-    a, b = a[:n], b[:n]
+
+    # Each position represents the same task/seed in both runs, so keep pairs intact.
     diff = b - a
     rng = np.random.default_rng(seed)
-    samples = rng.choice(diff, size=(iterations, n), replace=True).mean(axis=1)
+    samples = rng.choice(diff, size=(iterations, diff.size), replace=True).mean(axis=1)
     lo, hi = np.quantile(samples, [0.025, 0.975])
     difference = float(diff.mean())
     significant = not (lo <= 0 <= hi)
